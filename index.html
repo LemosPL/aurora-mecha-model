@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aurora × Mecha — Deal Profitability Model</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #F8FAFB; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState } = React;
+    const {
+      ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid,
+      Tooltip, Legend, ReferenceLine, ResponsiveContainer
+    } = Recharts;
+
+    const TEAL = "#2BB5A0";
+    const RED = "#E05252";
+    const DARK = "#1A3A4A";
+    const GRAY = "#6B7280";
+    const AMBER = "#F59E0B";
+
+    const GPU_COST_HR = 2.00;
+    const GPU_SELL_HR = 0.90;
+    const STORAGE_RATE = 5.00;
+    const RETRIEVER_CLIENT = 6.00;
+    const RETRIEVER_REBATE = 0.60;
+
+    const PHASES = {
+      phase1: { label: "Phase 1", gpus: 12, storageTiB: 10 / 1.024, durationMonths: 2 },
+      phase2: { label: "Phase 2", gpus: 256, storageTiB: 100 / 1.024, durationMonths: 2 },
+    };
+
+    const HOURS_PER_MONTH = 730;
+
+    function calcMonthly(gpus, storageTiB, utilPct, retrievalTiB) {
+      const hoursUsed = HOURS_PER_MONTH * (utilPct / 100);
+      const gpuRevenue = gpus * GPU_SELL_HR * hoursUsed;
+      const gpuCost = gpus * GPU_COST_HR * hoursUsed;
+      const storageRevenue = storageTiB * STORAGE_RATE;
+      const retrieverRevenue = retrievalTiB * RETRIEVER_CLIENT;
+      const retrieverRebate = retrievalTiB * RETRIEVER_REBATE;
+
+      const totalRevenue = gpuRevenue + storageRevenue + retrieverRevenue - retrieverRebate;
+      const totalCost = gpuCost;
+      const profit = totalRevenue - totalCost;
+      const margin = totalRevenue > 0 ? (profit / totalRevenue) * 100 : -Infinity;
+
+      return { gpuRevenue, gpuCost, storageRevenue, retrieverNet: retrieverRevenue - retrieverRebate, totalRevenue, totalCost, profit, margin, hoursUsed };
+    }
+
+    const fmtK = (v) => {
+      if (Math.abs(v) >= 1000) return `${v < 0 ? "-" : ""}${(Math.abs(v) / 1000).toFixed(1)}k`;
+      return `${v < 0 ? "-" : ""}${Math.abs(v).toFixed(0)}`;
+    };
+
+    const CustomTooltip = ({ active, payload, label }) => {
+      if (!active || !payload?.length) return null;
+      return (
+        <div style={{ background: "#fff", border: "1px solid #E5E7EB", borderRadius: 8, padding: "12px 16px", fontSize: 13, boxShadow: "0 4px 12px rgba(0,0,0,0.1)" }}>
+          <div style={{ fontWeight: 700, marginBottom: 6, color: DARK }}>{label}% Utilisation</div>
+          {payload.map((p, i) => (
+            <div key={i} style={{ color: p.color, marginBottom: 2 }}>
+              {p.name}: {p.value < 0 ? "-" : ""}${Math.abs(p.value).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+            </div>
+          ))}
+        </div>
+      );
+    };
+
+    function App() {
+      const [phase, setPhase] = useState("phase1");
+      const [retrievalTiB, setRetrievalTiB] = useState(2);
+
+      const cfg = PHASES[phase];
+
+      const chartData = Array.from({ length: 11 }, (_, i) => {
+        const util = i * 10;
+        const m = calcMonthly(cfg.gpus, cfg.storageTiB, util, retrievalTiB);
+        return {
+          util,
+          "GPU Revenue": Math.round(m.gpuRevenue),
+          "GPU Cost": -Math.round(m.gpuCost),
+          "Storage + Retriever": Math.round(m.storageRevenue + m.retrieverNet),
+          "Net P&L": Math.round(m.profit),
+        };
+      });
+
+      const fixedRevenue = cfg.storageTiB * STORAGE_RATE + retrievalTiB * (RETRIEVER_CLIENT - RETRIEVER_REBATE);
+      const lossPerPct = cfg.gpus * (GPU_SELL_HR - GPU_COST_HR) * (HOURS_PER_MONTH / 100);
+      const breakevenUtil = lossPerPct < 0 ? -fixedRevenue / lossPerPct : null;
+      const breakevenDisplay = breakevenUtil !== null && breakevenUtil <= 100
+        ? `${breakevenUtil.toFixed(1)}%`
+        : "Never (compute loss exceeds all revenue)";
+
+      const fullUtil = calcMonthly(cfg.gpus, cfg.storageTiB, 100, retrievalTiB);
+      const halfUtil = calcMonthly(cfg.gpus, cfg.storageTiB, 50, retrievalTiB);
+      const zeroUtil = calcMonthly(cfg.gpus, cfg.storageTiB, 0, retrievalTiB);
+
+      const gpuMarginPerHr = GPU_SELL_HR - GPU_COST_HR;
+
+      return (
+        <div style={{ fontFamily: "Arial, sans-serif", background: "#F8FAFB", minHeight: "100vh", padding: "28px 24px", maxWidth: 1100, margin: "0 auto" }}>
+          {/* Header */}
+          <div style={{ marginBottom: 24 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: TEAL, letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 4 }}>
+              Aurora × Mecha — Worst Case Analysis
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 700, color: DARK }}>Deal Profitability Model</div>
+            <div style={{ fontSize: 13, color: GRAY, marginTop: 4 }}>
+              Assumes GPU cost of <strong style={{ color: RED }}>$2.00/hr</strong> vs. sell price of <strong style={{ color: TEAL }}>$0.90/hr</strong>
+            </div>
+          </div>
+
+          {/* Controls */}
+          <div style={{ display: "flex", gap: 16, marginBottom: 24, flexWrap: "wrap" }}>
+            <div style={{ background: "#fff", borderRadius: 10, padding: "14px 18px", border: "1px solid #E5E7EB", minWidth: 220 }}>
+              <div style={{ fontSize: 11, color: GRAY, fontWeight: 600, marginBottom: 8, textTransform: "uppercase", letterSpacing: 1 }}>Phase</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                {Object.entries(PHASES).map(([key, val]) => (
+                  <button key={key} onClick={() => setPhase(key)} style={{
+                    padding: "6px 16px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600,
+                    background: phase === key ? DARK : "#F3F4F6", color: phase === key ? "#fff" : GRAY
+                  }}>{val.label}</button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ background: "#fff", borderRadius: 10, padding: "14px 18px", border: "1px solid #E5E7EB", minWidth: 260 }}>
+              <div style={{ fontSize: 11, color: GRAY, fontWeight: 600, marginBottom: 4, textTransform: "uppercase", letterSpacing: 1 }}>
+                Monthly Client Retrieval: <span style={{ color: DARK }}>{retrievalTiB} TiB</span>
+              </div>
+              <input type="range" min={0} max={50} value={retrievalTiB} onChange={e => setRetrievalTiB(+e.target.value)}
+                style={{ width: "100%", accentColor: TEAL }} />
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: GRAY }}>
+                <span>0 TiB</span><span>50 TiB</span>
+              </div>
+            </div>
+
+            <div style={{ background: "#FEF2F2", borderRadius: 10, padding: "14px 18px", border: "1px solid #FCA5A5", minWidth: 200 }}>
+              <div style={{ fontSize: 11, color: RED, fontWeight: 600, marginBottom: 4, textTransform: "uppercase", letterSpacing: 1 }}>GPU Margin / Hour</div>
+              <div style={{ fontSize: 26, fontWeight: 700, color: RED }}>${gpuMarginPerHr.toFixed(2)}</div>
+              <div style={{ fontSize: 11, color: GRAY }}>per GPU per hour</div>
+            </div>
+          </div>
+
+          {/* Summary cards */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14, marginBottom: 24 }}>
+            {[
+              { label: "0% Utilisation", sub: "Storage + retriever only", val: zeroUtil.profit, hours: 0 },
+              { label: "50% Utilisation", sub: `${(HOURS_PER_MONTH * 0.5).toFixed(0)} hrs/mo × ${cfg.gpus} GPUs`, val: halfUtil.profit, hours: HOURS_PER_MONTH * 0.5 },
+              { label: "100% Utilisation", sub: `${HOURS_PER_MONTH} hrs/mo × ${cfg.gpus} GPUs`, val: fullUtil.profit, hours: HOURS_PER_MONTH },
+            ].map(({ label, sub, val, hours }) => (
+              <div key={label} style={{ background: "#fff", borderRadius: 10, padding: "16px 18px", border: `1px solid ${val >= 0 ? "#A7F3D0" : "#FCA5A5"}` }}>
+                <div style={{ fontSize: 12, color: GRAY, marginBottom: 2 }}>{label}</div>
+                <div style={{ fontSize: 11, color: GRAY, marginBottom: 10 }}>{sub}</div>
+                <div style={{ fontSize: 24, fontWeight: 700, color: val >= 0 ? TEAL : RED }}>
+                  {val < 0 ? "-" : "+"}${Math.abs(val).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                </div>
+                <div style={{ fontSize: 11, color: GRAY, marginTop: 2 }}>monthly P&L</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Chart */}
+          <div style={{ background: "#fff", borderRadius: 12, padding: "20px 16px 12px", border: "1px solid #E5E7EB", marginBottom: 20 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: DARK, marginBottom: 16, paddingLeft: 8 }}>
+              Monthly P&L by GPU Utilisation — {cfg.label} ({cfg.gpus} GPUs, {cfg.storageTiB.toFixed(0)} TiB storage)
+            </div>
+            <ResponsiveContainer width="100%" height={320}>
+              <ComposedChart data={chartData} margin={{ top: 4, right: 20, left: 10, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#F0F0F0" />
+                <XAxis dataKey="util" tickFormatter={v => `${v}%`} tick={{ fontSize: 12, fill: GRAY }} label={{ value: "GPU Utilisation", position: "insideBottom", offset: -2, fontSize: 12, fill: GRAY }} />
+                <YAxis tickFormatter={fmtK} tick={{ fontSize: 12, fill: GRAY }} />
+                <Tooltip content={<CustomTooltip />} />
+                <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
+                <ReferenceLine y={0} stroke="#999" strokeWidth={1.5} />
+                <Bar dataKey="GPU Revenue" fill={TEAL} opacity={0.8} stackId="rev" />
+                <Bar dataKey="Storage + Retriever" fill="#60C4B8" opacity={0.8} stackId="rev" />
+                <Bar dataKey="GPU Cost" fill={RED} opacity={0.7} stackId="cost" />
+                <Line dataKey="Net P&L" stroke={DARK} strokeWidth={2.5} dot={{ r: 4, fill: DARK }} type="monotone" />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* Breakeven + insight strip */}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+            <div style={{ background: "#fff", borderRadius: 10, padding: "14px 18px", border: "1px solid #E5E7EB" }}>
+              <div style={{ fontSize: 11, color: GRAY, fontWeight: 600, textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Breakeven Utilisation</div>
+              <div style={{ fontSize: 20, fontWeight: 700, color: breakevenUtil !== null && breakevenUtil <= 100 ? AMBER : RED }}>
+                {breakevenDisplay}
+              </div>
+              <div style={{ fontSize: 12, color: GRAY, marginTop: 4 }}>
+                At $2/hr GPU cost, the per-GPU loss of <strong style={{ color: RED }}>$1.10/hr</strong> means storage + retriever revenue alone cannot offset compute losses at any utilisation.
+              </div>
+            </div>
+
+            <div style={{ background: "#FEF9EC", borderRadius: 10, padding: "14px 18px", border: "1px solid #FCD34D" }}>
+              <div style={{ fontSize: 11, color: AMBER, fontWeight: 600, textTransform: "uppercase", letterSpacing: 1, marginBottom: 6 }}>Key Takeaway</div>
+              <div style={{ fontSize: 12, color: DARK, lineHeight: 1.6 }}>
+                The deal is <strong>structurally loss-making on compute</strong> at $2/hr cost. Every GPU hour billed loses $1.10. To break even on compute alone, sell price would need to be <strong style={{ color: TEAL }}>≥ $2.00/hr</strong>. Consider: shorter free-hour inclusions, renegotiating GPU cost, or positioning storage/retrieval as the primary revenue driver.
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>
